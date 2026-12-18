@@ -89,7 +89,7 @@ Developed and tested mainly on Linux. macOS works but gets less testing.
 
 - Save the current location with `F`, and cycle through favorites with `n` / `b`
 - An editor (`e`) to add, rename, delete and reorder favorites
-- A dashboard (`D`) with current conditions, today's high/low, chance of precipitation and active alerts for every favorite, refreshed in the background
+- A dashboard (`D`) with current conditions, today's high/low, chance of precipitation and active alerts for every favorite, loaded in the background a couple at a time to stay within the NWS rate limit
 
 ### Startup splash
 - While the first refresh loads, the splash shows the sky at your location right now: the sun and moon where they actually are (east on the left, west on the right), and stars after dark

@@ -5,10 +5,11 @@ NWS Weather TUI — Main application.
 
 from __future__ import annotations
 
+import math
 import signal
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import curses
 
@@ -133,6 +134,7 @@ class App:
         self._bg_dash_running: bool = False
         self._dash_data: Dict[int, Dict[str, Any]] = {}
         self._dash_last: float = 0.0
+        self._dash_progress: Tuple[int, int] = (0, 0)  # favorites loaded, of how many
         self._state_thread: Optional[threading.Thread] = None
 
         # --- NWS data ---
@@ -301,6 +303,7 @@ class App:
         self._cleanup()
 
     def _cleanup(self) -> None:
+        self.client.close()
         if self._state_thread is not None:
             self._state_thread.join(timeout=2.0)
 
@@ -328,12 +331,16 @@ class App:
         # Update loading spinner, but let an active _flash() message finish first
         flash_active = not self._is_loading and time.time() < self.status_until
         # (the radar panel draws its own progress with the same spinner).
-        if self._bg_weather_running or self._bg_radar_running:
+        if self._bg_weather_running or self._bg_radar_running or self._bg_dash_running:
             frame = self._spinner_frames[self._spinner_idx % len(self._spinner_frames)]
             self._spinner_idx += 1
             if self._bg_weather_running and not flash_active:
                 self._is_loading = True
-                self.status_msg = f"{frame} Loading weather data..."
+                hold = self.client.rate_limit_wait()
+                self.status_msg = (
+                    f"{frame} NWS rate limit reached, resuming in {math.ceil(hold)}s..."
+                    if hold else f"{frame} Loading weather data..."
+                )
                 self.status_until = time.time() + 3600
 
         # Advance radar animation
@@ -354,7 +361,7 @@ class App:
             wait_ms = min(wait_ms, max(50, int((self.status_until - now) * 1000)))
         if self.radar.anim_playing and self.radar.frames:
             wait_ms = min(wait_ms, int(self.radar.anim_interval * 1000))
-        if self._bg_weather_running or self._bg_radar_running:
+        if self._bg_weather_running or self._bg_radar_running or self._bg_dash_running:
             wait_ms = min(wait_ms, 200)
         if self._ip_wait_until:
             wait_ms = min(wait_ms, 50)

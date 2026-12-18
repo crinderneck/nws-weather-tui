@@ -5,6 +5,7 @@ NWS Weather TUI — NWS API client (weather endpoints + delegation to sub-client
 
 from __future__ import annotations
 
+import copy
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -20,6 +21,7 @@ from nws_weather_tui.api.fixtures import (
 from nws_weather_tui.api.geo_boundaries import BoundaryClient
 from nws_weather_tui.api.geocode import Geocoder
 from nws_weather_tui.api.ip_locate import IPLocation, locate_ip
+from nws_weather_tui.api.throttle import Pacer, RateLimitHold, retry_after_s
 from nws_weather_tui.api.uv_index import UVIndexClient
 from nws_weather_tui.constants import BASE
 from nws_weather_tui.radar.client import RadarFetcher
@@ -91,6 +93,8 @@ class NWSClient:
         self.timeout = timeout
         self.ttls = ttls
         self.cache = TTLCache()
+        self._hold = RateLimitHold()
+        self._pacer: Optional[Pacer] = None  # set on paced() copies
 
         # Sub-clients
         self._radar = RadarFetcher(self.s, timeout, self.cache, ttls)
@@ -103,6 +107,24 @@ class NWSClient:
     # Core HTTP helpers
     # ------------------------------------------------------------------
 
+    def paced(self, interval: float) -> "NWSClient":
+        """A view of this client (same session, cache and rate-limit hold)
+        whose NWS requests start at least `interval` seconds apart. Cached
+        answers don't wait."""
+        c = copy.copy(self)
+        # Replayed recordings need no pacing, and their clock is stopped.
+        replaying = self.fixtures is not None and self.fixtures.mode == "replay"
+        c._pacer = None if replaying else Pacer(interval)
+        return c
+
+    def rate_limit_wait(self) -> float:
+        """Seconds until requests resume after the NWS refused one; 0 if not held."""
+        return self._hold.remaining()
+
+    def close(self) -> None:
+        """The app is quitting: give up on rate-limit waits."""
+        self._hold.close()
+
     def _get_json(
         self, url: str, ttl: int, tries: int = 3, backoff: float = 0.6
     ) -> Dict[str, Any]:
@@ -111,6 +133,11 @@ class NWSClient:
             return cached  # type: ignore[return-value]
         last_err: Optional[Exception] = None
         for i in range(tries):
+            self._hold.wait()
+            if self._hold.closed:
+                raise requests.ConnectionError("client closed")
+            if self._pacer is not None:
+                self._pacer.wait()
             try:
                 r = self.s.get(url, timeout=self.timeout)
                 r.raise_for_status()
@@ -123,6 +150,9 @@ class NWSClient:
                 last_err = e
                 if _is_client_error(e):
                     break  # 4xx: the same request will get the same answer
+                if getattr(e.response, "status_code", None) == 429:
+                    self._hold.trip(retry_after_s(e.response))
+                    continue  # the hold is the backoff
             except Exception as e:
                 last_err = e
             if i < tries - 1:

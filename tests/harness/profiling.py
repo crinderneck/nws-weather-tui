@@ -50,8 +50,9 @@ PHASES = (
 # the HTTP and parsing, so the flame pass profiles them too.
 POOLS = {
     "nws_weather_tui.weather_refresh": "weather.fetch",
-    "nws_weather_tui.dashboard": "dashboard.fetch",
 }
+# The same for the dashboard, which runs this on its own worker threads.
+WORKERS = (("nws_weather_tui.dashboard", "_fetch_one", "dashboard.fetch"),)
 TOP_SITES = 8
 
 
@@ -78,6 +79,9 @@ class _Recorder:
             for module, phase in POOLS.items():
                 mod = importlib.import_module(module)
                 mod.ThreadPoolExecutor = self._pool(mod.ThreadPoolExecutor, phase)
+            for module, name, phase in WORKERS:
+                mod = importlib.import_module(module)
+                setattr(mod, name, functools.partial(self.profiled, phase, getattr(mod, name)))
 
     def _timed(self, fn: Callable[..., Any], phase: str) -> Callable[..., Any]:
         @functools.wraps(fn)

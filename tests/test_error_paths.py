@@ -7,6 +7,8 @@ snapshot pass.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from typing import Any, Callable, Dict, List, Tuple, Union
 
 import pytest
@@ -114,10 +116,67 @@ def test_client_errors_are_not_retried(no_sleep: List[float], status: int) -> No
     assert s.count("/points/") == 1 and no_sleep == []
 
 
-def test_rate_limiting_is_retried(no_sleep: List[float]) -> None:
+def test_rate_limiting_waits_for_the_limit_to_clear(monkeypatch: Any) -> None:
+    """Before: retried after 0.6 and 1.2 s, inside the ~5 s the NWS says its
+    limit takes to clear, so every retry was refused too."""
+    from nws_weather_tui.api import throttle
+
+    assert throttle.RATE_LIMIT_WAIT_S >= 5
+    monkeypatch.setattr(throttle, "RATE_LIMIT_WAIT_S", 0.2)
     s = ScriptedSession({"/points/": [(429, "slow down"), (200, {"properties": {}})]})
-    assert _nws(s).points(39.7392, -104.9903) == {"properties": {}}
-    assert s.count("/points/") == 2 and no_sleep == [0.6]
+    client = _nws(s)
+    start = time.monotonic()
+    assert client.points(39.7392, -104.9903) == {"properties": {}}
+    assert s.count("/points/") == 2 and time.monotonic() - start >= 0.2
+    assert client.rate_limit_wait() == 0
+
+
+def test_rate_limit_holds_every_request_and_quitting_ends_it() -> None:
+    s = ScriptedSession({"/alerts/": (200, {"features": []})})
+    client = _nws(s)
+    client._hold.trip(30)
+    assert 29 < client.paced(0).rate_limit_wait() <= 30  # shared with paced copies
+    errors: List[Exception] = []
+
+    def ask() -> None:
+        try:
+            client.alerts(39.7392, -104.9903)
+        except Exception as e:
+            errors.append(e)
+
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(0.1)
+    assert t.is_alive() and s.calls == []  # held, not sent
+    client.close()
+    t.join(2)
+    assert not t.is_alive() and len(errors) == 1 and s.calls == []
+
+
+@pytest.mark.parametrize("header, wait", [
+    ("12", 12), ("9999", 60), ("0", 5), ("-3", 5), ("nan", 5), (None, 5),
+    ("Wed, 21 Oct 2026 07:28:00 GMT", 5),
+])
+def test_retry_after_header(header: Any, wait: float) -> None:
+    from types import SimpleNamespace
+
+    from nws_weather_tui.api.throttle import retry_after_s
+
+    headers = {} if header is None else {"Retry-After": header}
+    assert retry_after_s(SimpleNamespace(headers=headers)) == wait
+
+
+def test_paced_client_spaces_requests_but_not_cached_answers() -> None:
+    s = ScriptedSession({"/alerts/": (200, {"features": []})})
+    paced = _nws(s).paced(0.1)
+    start = time.monotonic()
+    for lat in (30.0, 31.0, 32.0):
+        paced.alerts(lat, -100.0)
+    assert time.monotonic() - start >= 0.2
+    start = time.monotonic()
+    for _ in range(20):
+        paced.alerts(30.0, -100.0)
+    assert time.monotonic() - start < 0.1 and len(s.calls) == 3
 
 
 @pytest.mark.parametrize("script", [

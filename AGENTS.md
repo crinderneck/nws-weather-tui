@@ -102,7 +102,7 @@ All code lives under `src/nws_weather_tui/`:
 - `moon.py`, `windsock.py`, `icons.py`, `curses_init.py` - Moon math, windsock, icons, curses setup
 - `music.py` - Weather tune: pentatonic composition, numpy synthesis streamed to pw-play/paplay/aplay, or sounddevice (CoreAudio) on macOS
 - `api/` - HTTP clients: `client.py` (NWS), `geocode.py`, `geo_boundaries.py`,
-  `air_quality.py`, `uv_index.py`, `cache.py` (TTL cache) and `fixtures.py` (FIXTURE record/replay)
+  `air_quality.py`, `uv_index.py`, `cache.py` (TTL cache), `throttle.py` (request pacing, rate-limit hold) and `fixtures.py` (FIXTURE record/replay)
 - `radar/` - `client.py`, `decode.py`, `renderer.py`, `palette.py`, `state.py` (the
   `RadarState` dataclass held as `App.radar`, plus the background fetch),
   `overlays.py`, `cities.py`

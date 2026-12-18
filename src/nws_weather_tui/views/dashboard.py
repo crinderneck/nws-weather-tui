@@ -9,6 +9,7 @@ terminal so names and conditions aren't cut short on wide screens.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
@@ -71,8 +72,10 @@ def _row(app: "App", data: Optional[Dict[str, Any]]) -> Dict[str, Tuple[str, int
         if pop:
             attr = curses.color_pair(6) | (curses.A_BOLD if pop >= 60 else 0)
             cells["pop"] = (f"{pop:.0f}%", attr if pop >= 30 else curses.A_DIM)
-    alerts = data.get("alerts") or []
-    if alerts:
+    alerts = data.get("alerts")
+    if alerts is None:
+        cells["alerts"] = ("—", curses.A_DIM)  # couldn't be fetched: not the same as none
+    elif alerts:
         more = f" +{len(alerts) - 1}" if len(alerts) > 1 else ""
         cells["alerts"] = (f"⚠ {alerts[0].event}{more}", curses.color_pair(4) | curses.A_BOLD)
     else:
@@ -80,6 +83,19 @@ def _row(app: "App", data: Optional[Dict[str, Any]]) -> Dict[str, Tuple[str, int
     age_s = time.time() - data.get("ts", time.time())
     cells["updated"] = (f"{int(age_s // 60)}m ago" if age_s >= 60 else "just now", curses.A_DIM)
     return cells
+
+
+def _progress(app: "App") -> str:
+    """What the background fetch is doing, e.g. "/ Loading 2/5"; "" when idle."""
+    if not app._bg_dash_running:
+        return ""
+    frame = app._spinner_frames[app._spinner_idx % len(app._spinner_frames)]
+    done, total = app._dash_progress
+    text = f"{frame} Loading {done}/{total}"
+    hold = app.client.rate_limit_wait()
+    if hold:
+        text += f" (NWS rate limit reached, resuming in {math.ceil(hold)}s)"
+    return text
 
 
 def draw_dashboard(app: "App", win) -> None:
@@ -165,5 +181,11 @@ def draw_dashboard(app: "App", win) -> None:
     hints = "j/k move · Enter jump · r refresh · D/Esc back"
     if any_here:
         hints += "    * = current location"
-    safe_addstr(win, rows - 1, 0, hints[: cols - 1], curses.A_DIM)
+    progress = _progress(app)
+    x = 0
+    if progress:
+        safe_addstr(win, rows - 1, 0, progress[: cols - 1], curses.color_pair(6))
+        x = len(progress) + 4
+    if x < cols - 1:
+        safe_addstr(win, rows - 1, x, hints[: cols - 1 - x], curses.A_DIM)
     win.noutrefresh()
