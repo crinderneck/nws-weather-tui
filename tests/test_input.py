@@ -307,3 +307,52 @@ def test_clicking_a_radar_city_moves_there() -> None:
     app.view = "forecast"
     handle_mouse(app, 53, 6, click)  # the map isn't on screen
     assert len(app.jumps) == 1
+
+
+# ---------------------------------------------------------------------------
+# Escape
+# ---------------------------------------------------------------------------
+
+_ESCAPE_SCRIPT = """
+import curses, os, pty, threading, time
+from nws_weather_tui import __main__ as entry
+
+out = os.dup(1)
+master, slave = pty.openpty()
+os.dup2(slave, 0)
+os.dup2(slave, 1)
+
+def drain():
+    while True:
+        os.read(master, 65536)
+
+threading.Thread(target=drain, daemon=True).start()
+
+def main(win):
+    win.timeout(3000)
+    for seq in (b"\\x1b", curses.tigetstr("kcud1")):
+        os.write(master, seq)
+        start = time.perf_counter()
+        key = win.getch()
+        os.write(out, f"{key} {time.perf_counter() - start:.3f}\\n".encode())
+    os._exit(0)  # skip endwin, which can block on a pty (see harness/driver.py)
+
+entry.main = main
+entry.run()
+"""
+
+
+def test_escape_is_prompt_and_arrows_still_decode(tmp_path: Any) -> None:
+    """Before: ncurses held Escape for a second, so leaving a view lagged."""
+    import curses
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "ESCDELAY"}
+    env.update(HOME=str(tmp_path), TERM="xterm-256color")
+    r = subprocess.run([sys.executable, "-c", _ESCAPE_SCRIPT], env=env, timeout=30,
+                       capture_output=True, text=True)
+    lines = [line.split() for line in r.stdout.splitlines()]
+    assert [int(key) for key, _ in lines] == [27, curses.KEY_DOWN], r.stderr
+    assert float(lines[0][1]) < 0.5

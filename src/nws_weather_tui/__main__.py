@@ -16,6 +16,11 @@ from nws_weather_tui.constants import DEBUG_LOG_PATH, ensure_dir
 # process; roll it over at launch once it gets this big.
 LOG_ROLLOVER_BYTES = 1_000_000
 
+# How long ncurses waits after Escape in case it starts an arrow or function
+# key's sequence. Its default, a full second, made leaving a view feel stuck;
+# terminals send a sequence in one go, so this is plenty.
+ESCAPE_DELAY_MS = 25
+
 
 def _rollover(path: str) -> None:
     try:
@@ -37,6 +42,8 @@ def run() -> None:
         log = None
     if log is not None:
         sys.stderr = log
+    # ncurses reads this when it starts; a value the user has set wins.
+    os.environ.setdefault("ESCDELAY", str(ESCAPE_DELAY_MS))
     try:
         curses.wrapper(main)
     except KeyboardInterrupt:
